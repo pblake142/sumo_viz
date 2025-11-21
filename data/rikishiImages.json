@@ -1,0 +1,7 @@
+{
+  "_comment": "Map rikishi IDs to image file paths. Images should be placed in img/rikishi/ directory.",
+  "_example": {
+    "rikishiId_123": "img/rikishi/rikishiId_123.jpg",
+    "rikishiId_456": "img/rikishi/rikishiId_456.jpg"
+  }
+}

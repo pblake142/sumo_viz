@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sumo Tournament Tracker</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Sumo Tournament Tracker</h1>
+            <p class="subtitle" id="basho-name">Loading tournament data...</p>
+        </header>
+
+        <div class="controls">
+            <div class="control-group">
+                <label for="view-selector">View:</label>
+                <select id="view-selector">
+                    <option value="progress">Progress over Time (Day vs Wins)</option>
+                    <option value="record">Record Space (Wins vs Losses)</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <label for="day-slider">Day: <span id="day-value">1</span></label>
+                <input type="range" id="day-slider" min="1" max="15" value="1" step="1">
+            </div>
+
+            <div class="control-group">
+                <label for="rank-filter">Filter by Rank:</label>
+                <select id="rank-filter">
+                    <option value="all">All Wrestlers</option>
+                    <option value="yokozuna">Yokozuna Only</option>
+                    <option value="ozeki">Ozeki & Above</option>
+                    <option value="sanyaku">Sanyaku & Above</option>
+                </select>
+            </div>
+
+            <div class="control-group">
+                <button id="play-button" class="play-btn">▶ Play Animation</button>
+            </div>
+        </div>
+
+        <div class="visualization-container">
+            <div id="chart-container">
+                <svg id="chart"></svg>
+                <div id="avatars-container"></div>
+                <div id="tooltip" class="tooltip"></div>
+            </div>
+
+            <aside id="detail-panel" class="detail-panel">
+                <h2>Bout Details</h2>
+                <div id="detail-content">
+                    <p class="placeholder">Click on a wrestler's avatar to see bout details</p>
+                </div>
+            </aside>
+        </div>
+
+        <div id="loading" class="loading">
+            <div class="spinner"></div>
+            <p>Loading tournament data...</p>
+        </div>
+
+        <div id="error" class="error" style="display: none;">
+            <p>Error loading data. Please check your connection and try again.</p>
+            <button id="retry-button">Retry</button>
+        </div>
+
+        <footer>
+            <p>Data source: <a href="https://sumo-api.com" target="_blank">Sumo API</a></p>
+            <p>Historical info inspired by <a href="https://www.sumo.or.jp/EnHonbashoMain/" target="_blank">Nihon Sumo Kyokai</a></p>
+        </footer>
+    </div>
+
+    <script src="main.js"></script>
+</body>
+</html>
