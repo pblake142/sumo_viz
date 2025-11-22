@@ -288,7 +288,7 @@ function renderVisualization() {
     }
 }
 
-// Render progress view (Day vs Wins)
+// Render progress view (Day vs Win Percentage from .500)
 function renderProgressView() {
     const container = document.getElementById('chart-container');
     const width = container.clientWidth - 40;
@@ -305,16 +305,18 @@ function renderProgressView() {
         .domain([1, MAX_DAY])
         .range([margin.left, width - margin.right]);
     
+    // Y-axis shows games above/below .500 (range from -15 to +15)
     const yScale = d3.scaleLinear()
-        .domain([0, MAX_DAY])
+        .domain([-MAX_DAY, MAX_DAY])
         .range([height - margin.bottom, margin.top]);
     
     // Add grid lines
     const grid = svg.append('g')
         .attr('class', 'grid');
     
+    // Horizontal grid lines
     grid.selectAll('line.horizontal')
-        .data(d3.range(0, MAX_DAY + 1))
+        .data(d3.range(-MAX_DAY, MAX_DAY + 1, 3))
         .join('line')
         .attr('class', 'horizontal')
         .attr('x1', margin.left)
@@ -322,6 +324,7 @@ function renderProgressView() {
         .attr('y1', d => yScale(d))
         .attr('y2', d => yScale(d));
     
+    // Vertical grid lines
     grid.selectAll('line.vertical')
         .data(d3.range(1, MAX_DAY + 1))
         .join('line')
@@ -331,9 +334,20 @@ function renderProgressView() {
         .attr('y1', margin.top)
         .attr('y2', height - margin.bottom);
     
+    // Add zero baseline (prominent line)
+    svg.append('line')
+        .attr('class', 'zero-line')
+        .attr('x1', margin.left)
+        .attr('x2', width - margin.right)
+        .attr('y1', yScale(0))
+        .attr('y2', yScale(0))
+        .attr('stroke', '#333')
+        .attr('stroke-width', 2)
+        .attr('stroke-dasharray', '5,5');
+    
     // Add axes
     const xAxis = d3.axisBottom(xScale).ticks(MAX_DAY);
-    const yAxis = d3.axisLeft(yScale).ticks(MAX_DAY);
+    const yAxis = d3.axisLeft(yScale).ticks(10);
     
     svg.append('g')
         .attr('class', 'axis')
@@ -363,12 +377,13 @@ function renderProgressView() {
         .attr('text-anchor', 'middle')
         .style('font-size', '14px')
         .style('fill', '#666')
-        .text('Wins');
+        .text('Games Above/Below .500');
     
     // Create line generator
+    // Calculate games above/below .500: wins - losses
     const line = d3.line()
         .x(d => xScale(d.day))
-        .y(d => yScale(d.wins));
+        .y(d => yScale(d.wins - d.losses));
     
     // Draw lines for each rikishi
     const filteredSeries = getFilteredSeries();
@@ -489,7 +504,8 @@ function updateAvatars() {
         let x, y;
         if (state.currentView === 'progress') {
             x = state.xScale(point.day);
-            y = state.yScale(point.wins);
+            // Position based on games above/below .500
+            y = state.yScale(point.wins - point.losses);
         } else {
             x = state.xScale(point.wins);
             y = state.yScale(point.losses);
