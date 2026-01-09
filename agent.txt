@@ -1,0 +1,555 @@
+1. Goal & High-Level Concept
+
+Goal:
+A single static HTML page that visualizes how each rikishi’s record evolves over the 15 days of the current honbasho, using their photos as markers and allowing the user to click into any day to see bout details.
+
+Two key views (can be combined):
+
+Progress over time (Day vs Wins)
+
+X-axis: tournament day (1–15).
+
+Y-axis: cumulative wins.
+
+Each wrestler = a path (line) that climbs as wins accumulate.
+
+At the current/selected day, show a circular avatar at that point.
+
+“Space of records” per day (Wins vs Losses)
+
+For a given day, position each wrestler in a 2D grid:
+
+X-axis: wins so far
+
+Y-axis: losses so far
+
+A day slider (1–15) animates how the field differentiates over time.
+
+Each wrestler is represented only once per frame with a circular photo.
+
+Either view can support click → details interaction for that day’s bout.
+
+Implementation must work as a static site: HTML + CSS + JS, hosted e.g. on GitHub Pages/Netlify. All “backend” work happens either via:
+
+client-side fetch calls to a public API, or
+
+a pre-built JSON file committed into the repo.
+
+2. Data Sources
+2.1 Match and Tournament Data
+
+The cleanest source is Sumo API (sumo-api.com) – a free public API built specifically to expose Grand Sumo data programmatically. 
+sumo-api.com
++1
+
+Key points:
+
+Coverage from 1958 to present, updated with latest tournament results. 
+sumo-api.com
+
+Supports rikishi, basho, banzuke, and torikumi (daily bouts) endpoints. 
+sumo-api.com
+
+Relevant endpoints for this visualization (from API guide):
+
+GET /api/basho/:bashoId
+→ Metadata about the tournament.
+
+GET /api/basho/:bashoId/banzuke/:division
+→ All wrestlers (rikishi) in a division (e.g., makuuchi) for that basho.
+
+GET /api/basho/:bashoId/torikumi/:division/:day
+→ List of bouts for that division on a particular day (opponent pairs, winner, loser, kimarite, etc.).
+
+GET /api/rikishis and GET /api/rikishi/:rikishiId
+→ Basic rikishi info (name/shikona, rank, etc.).
+
+This sidesteps scraping HTML from the official site and gives a stable JSON interface.
+
+For verification / fallback:
+
+Nihon Sumo Kyokai (Japan Sumo Association) – official site
+Lists daily match results and can be used to cross-check data or generate links from your detail view back to official result pages. 
+日本相撲協会公式サイト
++1
+
+Third-party dashboards (e.g., “Honbasho” or fan dashboards built on Sumo Reference / Sumo API) show that this general pattern (API → dashboard) is already viable. 
+siznax.github.io
++1
+
+2.2 Wrestler Photos (Avatars)
+
+You want small circular photos of each wrestler:
+
+Manual, static image set (recommended for a first version)
+
+Create a folder like /img/rikishi/.
+
+Name files with a stable ID (e.g., rikishiId.jpg or normalized shikona).
+
+Use a script or manual process to download or crop images.
+
+Store only small thumbnails (e.g., 80×80 or 100×100) to keep page weight low.
+
+Possible sources:
+
+Sumo Reference – a long-running database with “photos of over 700 rikishi” along with full career data. 
+Japan Reference
++1
+
+Official profiles on the Japan Sumo Association site (beware terms of use; might require manual compliance). 
+日本相撲協会公式サイト
+
+Licensing/ethics:
+
+Best practice: store locally-hosted thumbnails with clear credit on the page (e.g. “Data: Sumo API; historical info and images inspired by Sumo Reference and Nihon Sumo Kyokai”).
+
+Dynamic/remote images (optional & riskier)
+
+TheSportsDB “Sumo Free API” advertises artwork and images for leagues and teams, but may not cover individual rikishi in detail and is more oriented around sports apps broadly. 
+TheSportsDB
+
+Due to CORS/licensing issues, static local thumbnails are safer than hot-linking.
+
+Design assumption for the agent:
+Provide a simple mapping JSON like rikishiImages.json:
+
+{
+  "rikishiId_123": "img/rikishi/rikishiId_123.jpg",
+  "rikishiId_456": "img/rikishi/rikishiId_456.jpg"
+}
+
+
+and let the front-end fall back to a colored circle with initials if an image is missing.
+
+3. Data Model for the Visualization
+
+Working data structure in the browser (after fetching/parsing):
+
+3.1 Core Entities
+
+Rikishi
+
+type Rikishi = {
+  id: string;          // From Sumo API (rikishiId)
+  shikona: string;
+  rank: string;        // e.g., "Y1e", "M3w"
+  heya?: string;
+  imageUrl?: string;   // local thumbnail path
+};
+
+
+Bout (per day)
+
+type Bout = {
+  bashoId: string;
+  division: string;    // e.g. "makuuchi"
+  day: number;         // 1–15
+  winnerId: string;
+  loserId: string;
+  kimarite: string;
+  eastId: string;
+  westId: string;
+  // possibly other metadata: time, etc.
+};
+
+
+Daily Record Point (for plotting)
+
+For each (rikishi, day) pair:
+
+type RecordPoint = {
+  rikishiId: string;
+  day: number;
+  wins: number;
+  losses: number;
+  bout?: Bout;          // that day's bout (if any)
+  result?: 'W' | 'L' | 'F' | '—';  // win/loss, fusen, none
+};
+
+
+Derived Structure
+
+type RikishiSeries = {
+  rikishi: Rikishi;
+  points: RecordPoint[]; // sorted by day
+};
+
+
+The agent should:
+
+Fetch banzuke for the basho/division.
+
+For each day up to today’s day, fetch torikumi and fill in Bout objects.
+
+For each rikishi, accumulate wins/losses day-by-day into RecordPoints.
+
+4. UI & Interaction Design
+4.1 View A: Day vs Wins (Progress Lines)
+
+Axes
+
+X: day (1–15)
+
+Y: cumulative wins (0–15)
+
+Visual
+
+Light grey lines for all rikishi showing their full 15-day path (or up to current day).
+
+A circle avatar at the point (day, wins) for the selected day (default = current day).
+
+Interaction
+
+Hover over avatar or line:
+
+Highlight that rikishi’s line.
+
+Tooltip with: shikona, rank, current record (W–L).
+
+Click avatar:
+
+Detail panel shows that day’s bout:
+
+Opponent shikona, side (east/west).
+
+Result (win/loss/fusen).
+
+Kimarite.
+
+Link: “View official result” → JSA match page or daily results page. 
+日本相撲協会公式サイト
++1
+
+Controls
+
+Day slider (1–15):
+
+Moves the focal day; avatars snap to that day’s position.
+
+Filters (optional):
+
+Show only top ranks (Yokozuna/Ozeki/Sanyaku).
+
+Color by rank band (Yokozuna/Ozeki in one color, Makuuchi rank groups, etc.).
+
+4.2 View B: Wins vs Losses (Record Space)
+
+Optional but strongly aligned with “space of wins”:
+
+Axes
+
+X: wins so far (0–15)
+
+Y: losses so far (0–15)
+
+Visual
+
+On day d, there’s a grid of possible records (e.g., (8,5)).
+
+Each rikishi appears as one circle avatar at their (wins, losses) position.
+
+If multiple rikishi share the same record, jitter slightly or pack them in a small cluster.
+
+Interaction
+
+Same hover/click behavior as above.
+
+Slider scrubs through days, animating positions.
+
+Mental model
+
+Early days: cluster around (1,0), (0,1), etc.
+
+Later days: field fans out; you can literally see the race for yusho/kachi-koshi as clusters at 8+ wins vs those approaching make-koshi.
+
+4.3 Avatar Rendering
+
+Use SVG or HTML/CSS:
+
+SVG approach:
+
+Define a circular <clipPath> and use <image> elements clipped to circles.
+
+Works nicely inside D3-managed SVG.
+
+HTML approach:
+
+Use absolutely positioned <img> elements with CSS:
+
+.rikishi-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+
+Place them using a container <div> overlay positioned on top of the SVG, calculating left and top from the scales.
+
+SVG clipPaths are more precise; overlay images are simpler.
+
+5. Technical Stack & Architecture
+5.1 Tech Choices
+
+Static page:
+
+index.html, styles.css, main.js, plus /img and /data folders.
+
+Visualization
+
+D3.js (from CDN) for scales, axes, and positioning.
+
+Optionally just use vanilla JS + <svg> if minimal dependencies are desired.
+
+Hosting
+
+GitHub Pages, Netlify, Vercel (static export), or any static file host.
+
+No bundler is required for MVP: just script tags.
+
+5.2 Data Access Patterns
+
+Two realistic strategies:
+
+A) Client-side live fetch (simplest for you, some complexity for static host)
+
+On page load:
+
+Fetch GET /api/basho/:bashoId and determine division + days.
+
+Fetch banzuke for the division.
+
+For days 1..currentDay:
+
+Fetch torikumi for each day.
+
+Compute all RikishiSeries in the browser.
+
+Pros:
+
+Always live, automatically updates during current basho.
+
+No backend code needed.
+
+Cons:
+
+Dependent on Sumo API uptime & CORS configuration.
+
+Multiple API calls per page load (but small; ~16 calls for one basho).
+
+B) Pre-built JSON (more static, more control)
+
+Write a small script (Python/Node) that:
+
+Calls Sumo API once per day during the basho.
+
+Saves a JSON file, e.g. data/kyushu-2025-makuuchi.json, containing banzuke + all daily bouts so far.
+
+Commit that JSON to the repo and point the static page at it.
+
+Pros:
+
+Zero external dependencies at runtime.
+
+Faster load, easier to test.
+
+Cons:
+
+Not automatically “live”; needs rebuild each day (can be automated with a scheduled script).
+
+Given your “single static page” constraint, either A or B fits. B is more robust if you’re okay with a small data-prep script.
+
+6. Implementation Sketch for the Agent
+6.1 Initialization Flow (Client-side fetch version)
+
+Pseudocode (JS):
+
+const BASHO_ID = '2025-11';      // or API-specific ID
+const DIVISION = 'makuuchi';     // or 'juryo', etc.
+const MAX_DAY = 15;
+
+async function loadData() {
+  const banzuke = await fetchJson(
+    `https://www.sumo-api.com/api/basho/${BASHO_ID}/banzuke/${DIVISION}`
+  );
+
+  const rikishiById = indexRikishi(banzuke);
+  const rikishiImageMap = await fetchJson('data/rikishiImages.json');
+
+  // Attach image URLs
+  Object.values(rikishiById).forEach(r => {
+    r.imageUrl = rikishiImageMap[r.id] || null;
+  });
+
+  const boutsByDay = {};
+  for (let day = 1; day <= MAX_DAY; day++) {
+    boutsByDay[day] = await fetchJson(
+      `https://www.sumo-api.com/api/basho/${BASHO_ID}/torikumi/${DIVISION}/${day}`
+    );
+  }
+
+  const series = buildRikishiSeries(rikishiById, boutsByDay);
+  renderChart(series);
+}
+
+
+buildRikishiSeries walks through days 1..15, increments wins/losses when a rikishi appears as winner/loser in that day’s torikumi, and emits RecordPoints.
+
+6.2 Rendering (D3-style Sketch)
+
+Setup scales:
+
+const x = d3.scaleLinear().domain([1, 15]).range([margin.left, width - margin.right]);
+const y = d3.scaleLinear().domain([0, 15]).range([height - margin.bottom, margin.top]);
+
+
+Draw axes.
+
+Draw lines:
+
+const line = d3.line()
+  .x(p => x(p.day))
+  .y(p => y(p.wins));
+
+svg.selectAll('.rikishi-line')
+  .data(series)
+  .join('path')
+  .attr('class', 'rikishi-line')
+  .attr('d', d => line(d.points))
+  .attr('stroke', '#ccc')
+  .attr('fill', 'none')
+  .attr('opacity', 0.5);
+
+
+Place avatars for the current day only:
+
+Compute the RecordPoint at currentDay for each RikishiSeries.
+
+For each, place an <image> or overlay <img> at the appropriate coordinates.
+
+Attach mouseenter/mouseleave/click events to drive tooltips and detail panel.
+
+Day Slider:
+
+HTML <input type="range" min="1" max="15">.
+
+On input event, recompute what RecordPoint to show and update avatar positions with transitions.
+
+6.3 Detail Panel
+
+Right side of the page or bottom (for mobile):
+
+When user clicks an avatar:
+
+Identify (rikishiId, day):
+
+Look up RecordPoint for that day, get bout.
+
+Populate panel:
+
+Header: Shikona, rank, record after that day.
+
+Bout row:
+
+Opponent shikona.
+
+Result: Win via oshidashi, etc. (kimarite from API).
+
+Day number and division.
+
+Link: “View on official results page” — e.g., to JSA’s daily results page for that day and division. 
+日本相撲協会公式サイト
++1
+
+If no bout (e.g., rikishi was absent that day), show “No bout” with explanation.
+
+7. Handling the Current Tournament
+
+For “the sumo tournament that’s happening right now”:
+
+Sumo tournaments (honbasho) are held six times a year, each lasting 15 days. 
+siznax.github.io
++1
+
+The agent should:
+
+Either hard-code the current basho ID (e.g. 2025-11) or
+
+Add a small config file config.json with fields like:
+
+{
+  "currentBashoId": "2025-11",
+  "division": "makuuchi"
+}
+
+
+For a “live” version (client-side fetch):
+
+Determine today’s day index relative to the basho start date (Day 1).
+
+Only fetch up to today’s day; display upcoming days as greyed-out on the axis or disabled in the slider.
+
+8. Performance & UX Considerations
+
+Number of wrestlers: Makuuchi has ~42 wrestlers; Juryo etc. similar. Visual clutter is manageable but:
+
+Consider light grey lines with stronger color/opacity on hover.
+
+Provide simple filter (top ranks only / by heya).
+
+Images:
+
+Keep thumbnails small.
+
+Lazy-load or compress images.
+
+Mobile:
+
+Use vertical layout:
+
+Chart on top.
+
+Slider and detail panel below.
+
+Accessibility:
+
+Provide text list of rikishi and their records below the chart.
+
+Tooltips should have ARIA attributes if possible.
+
+9. Risks, Constraints, and To-Dos for the Agent
+
+API Reliability & Limits
+
+Confirm Sumo API’s rate limits and CORS behavior. 
+sumo-api.com
++2
+sumo-api.com
++2
+
+If necessary, switch to pre-built JSON mode.
+
+Image Licensing
+
+Confirm terms of use for any photos not taken by you; consider:
+
+Using only official press/profile images with credits.
+
+Or manually shot stylized avatars (e.g., silhouettes), if licensing is unclear.
+
+Data Validation
+
+Periodically cross-check sample days against the official JSA daily results to ensure the API remains accurate. 
+日本相撲協会公式サイト
++1
+
+Extensibility
+
+Potential future features:
+
+Toggle between multiple basho (drop-down of recent tournaments).
+
+Show yusho race (highlight rikishi who remain mathematically alive for the championship).
+
+Add a per-rikishi “sparkline” mini-chart in a details modal.

@@ -9,7 +9,10 @@ const state = {
     selectedRikishi: null,
     rankFilter: 'all',
     isPlaying: false,
-    imageMap: {}
+    imageMap: {},
+    youtubeMode: false,  // When true, shifts standings by 1 day for YouTube broadcasts
+    cardHideTimeout: null,  // Timer for hiding hover card
+    positionHideTimeout: null  // Timer for hiding position fan
 };
 
 // Configuration
@@ -224,7 +227,7 @@ function setupEventListeners() {
     
     document.getElementById('day-slider').addEventListener('input', (e) => {
         state.currentDay = parseInt(e.target.value);
-        document.getElementById('day-value').textContent = state.currentDay;
+        document.getElementById('day-value').textContent = getDisplayDay();
         updateAvatars();
     });
     
@@ -233,11 +236,46 @@ function setupEventListeners() {
         renderVisualization();
     });
     
+    // YouTube mode toggle - shifts standings by 1 day
+    // This is for viewers who watch on YouTube, where broadcasts are posted
+    // the next day (American time) during the work week
+    document.getElementById('youtube-mode').addEventListener('change', (e) => {
+        state.youtubeMode = e.target.checked;
+        document.getElementById('day-value').textContent = getDisplayDay();
+        updateAvatars();
+    });
+    
     document.getElementById('play-button').addEventListener('click', toggleAnimation);
     
     document.getElementById('retry-button').addEventListener('click', () => {
         init();
     });
+    
+    // Close position fan when clicking elsewhere
+    document.addEventListener('click', (e) => {
+        const positionFan = document.getElementById('position-fan');
+        if (!positionFan.contains(e.target) && !e.target.classList.contains('position-marker')) {
+            hidePositionFan();
+        }
+    });
+}
+
+// Get the effective day for display (accounts for YouTube mode)
+// YouTube mode shows standings from one day earlier
+function getEffectiveDay() {
+    if (state.youtubeMode && state.currentDay > 1) {
+        return state.currentDay - 1;
+    }
+    return state.currentDay;
+}
+
+// Get display text for day (shows adjustment note in YouTube mode)
+function getDisplayDay() {
+    const effectiveDay = getEffectiveDay();
+    if (state.youtubeMode && state.currentDay > 1) {
+        return `${effectiveDay} (YouTube delay)`;
+    }
+    return effectiveDay.toString();
 }
 
 // Toggle animation
@@ -496,24 +534,81 @@ function updateAvatars() {
     container.selectAll('*').remove();
     
     const filteredSeries = getFilteredSeries();
+    const effectiveDay = getEffectiveDay();
+    
+    // Group wrestlers by position for position hover feature
+    // Position is determined differently based on view mode
+    const positionGroups = {};
     
     filteredSeries.forEach(series => {
-        const point = series.points[state.currentDay - 1];
+        const point = series.points[effectiveDay - 1];
         if (!point) return;
         
-        let x, y;
+        let x, y, positionKey;
         if (state.currentView === 'progress') {
             x = state.xScale(point.day);
             // Position based on games above/below .500
-            y = state.yScale(point.wins - point.losses);
+            const netRecord = point.wins - point.losses;
+            y = state.yScale(netRecord);
+            positionKey = `${point.day}-${netRecord}`;
         } else {
             x = state.xScale(point.wins);
             y = state.yScale(point.losses);
-            
-            // Add jitter to avoid overlap
-            const jitter = 5;
-            x += (Math.random() - 0.5) * jitter;
-            y += (Math.random() - 0.5) * jitter;
+            positionKey = `${point.wins}-${point.losses}`;
+        }
+        
+        // Track wrestlers at each position
+        if (!positionGroups[positionKey]) {
+            positionGroups[positionKey] = {
+                x: x,
+                y: y,
+                wrestlers: []
+            };
+        }
+        positionGroups[positionKey].wrestlers.push(series);
+    });
+    
+    // Render position markers for spots with multiple wrestlers
+    Object.entries(positionGroups).forEach(([key, group]) => {
+        if (group.wrestlers.length > 1) {
+            // Create invisible position marker for hover
+            container.append('div')
+                .attr('class', 'position-marker')
+                .style('left', `${group.x - 20}px`)
+                .style('top', `${group.y - 20}px`)
+                .style('width', '40px')
+                .style('height', '40px')
+                .attr('data-position', key)
+                .on('mouseenter', function() { 
+                    showPositionFan(key, group, this); 
+                });
+        }
+    });
+    
+    // Render individual avatars
+    filteredSeries.forEach(series => {
+        const point = series.points[effectiveDay - 1];
+        if (!point) return;
+        
+        let x, y, positionKey;
+        if (state.currentView === 'progress') {
+            x = state.xScale(point.day);
+            y = state.yScale(point.wins - point.losses);
+            positionKey = `${point.day}-${point.wins - point.losses}`;
+        } else {
+            x = state.xScale(point.wins);
+            y = state.yScale(point.losses);
+            positionKey = `${point.wins}-${point.losses}`;
+        }
+        
+        // Add jitter if multiple wrestlers at same position (record space only)
+        const group = positionGroups[positionKey];
+        if (state.currentView === 'record' && group && group.wrestlers.length > 1) {
+            const index = group.wrestlers.findIndex(s => s.rikishi.id === series.rikishi.id);
+            const jitterAngle = (index / group.wrestlers.length) * Math.PI * 2;
+            const jitterRadius = 8;
+            x += Math.cos(jitterAngle) * jitterRadius;
+            y += Math.sin(jitterAngle) * jitterRadius;
         }
         
         const avatar = container.append('div')
@@ -522,8 +617,8 @@ function updateAvatars() {
             .style('top', `${y - AVATAR_SIZE / 2}px`)
             .attr('data-rikishi-id', series.rikishi.id)
             .on('click', () => handleAvatarClick(series.rikishi.id))
-            .on('mouseenter', function() { handleAvatarHover(series.rikishi.id, this); })
-            .on('mouseleave', handleAvatarLeave);
+            .on('mouseenter', function() { showRikishiCard(series.rikishi.id, this); })
+            .on('mouseleave', scheduleCardHide);
         
         if (series.rikishi.imageUrl) {
             avatar.append('img')
@@ -560,28 +655,275 @@ function handleLineLeave() {
     hideTooltip();
 }
 
-// Handle avatar hover
-function handleAvatarHover(rikishiId, element) {
+// =============================================================================
+// RIKISHI HOVER CARD - Shows detailed wrestler info on hover
+// =============================================================================
+
+function showRikishiCard(rikishiId, element) {
+    // Cancel any pending hide timeout
+    if (state.cardHideTimeout) {
+        clearTimeout(state.cardHideTimeout);
+        state.cardHideTimeout = null;
+    }
+    
     const series = state.series.find(s => s.rikishi.id === rikishiId);
     if (!series) return;
     
-    const point = series.points[state.currentDay - 1];
-    const record = `${point.wins}-${point.losses}`;
+    const effectiveDay = getEffectiveDay();
+    const point = series.points[effectiveDay - 1];
+    const card = document.getElementById('rikishi-card');
     
-    showTooltip(
-        { clientX: element.offsetLeft + AVATAR_SIZE, clientY: element.offsetTop },
-        `${series.rikishi.shikona}\n${series.rikishi.rank}\nRecord: ${record}`
-    );
+    // Calculate current streak (consecutive wins or losses)
+    let streak = 0;
+    let streakType = '';
+    for (let i = effectiveDay - 1; i >= 0; i--) {
+        const p = series.points[i];
+        if (i === effectiveDay - 1) {
+            streakType = p.result;
+        }
+        if (p.result === streakType && (p.result === 'W' || p.result === 'L')) {
+            streak++;
+        } else {
+            break;
+        }
+    }
     
-    // Highlight line in progress view
+    // Calculate win percentage
+    const totalBouts = point.wins + point.losses;
+    const winPct = totalBouts > 0 ? ((point.wins / totalBouts) * 100).toFixed(1) : '0.0';
+    
+    // Get net record (games above/below .500)
+    const netRecord = point.wins - point.losses;
+    const netDisplay = netRecord >= 0 ? `+${netRecord}` : netRecord.toString();
+    
+    // Determine if on track for kachi-koshi (winning record)
+    // Need 8 wins out of 15 bouts
+    const boutsRemaining = MAX_DAY - effectiveDay;
+    const winsNeeded = 8 - point.wins;
+    const onTrack = winsNeeded <= boutsRemaining;
+    
+    // Build the card HTML
+    card.innerHTML = `
+        <div class="card-header">
+            <div class="card-portrait">
+                ${series.rikishi.imageUrl 
+                    ? `<img src="${series.rikishi.imageUrl}" alt="${series.rikishi.shikona}" />`
+                    : `<div class="card-initials">${series.rikishi.shikona.charAt(0)}</div>`
+                }
+            </div>
+            <div class="card-title">
+                <h3>${series.rikishi.shikona}</h3>
+                <span class="card-rank ${getRankCategory(series.rikishi.rank)}">${series.rikishi.rank}</span>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="card-stat">
+                <span class="stat-label">Record</span>
+                <span class="stat-value">${point.wins}-${point.losses}</span>
+            </div>
+            <div class="card-stat">
+                <span class="stat-label">vs .500</span>
+                <span class="stat-value ${netRecord >= 0 ? 'positive' : 'negative'}">${netDisplay}</span>
+            </div>
+            <div class="card-stat">
+                <span class="stat-label">Win %</span>
+                <span class="stat-value">${winPct}%</span>
+            </div>
+            ${streak > 1 ? `
+                <div class="card-stat streak">
+                    <span class="stat-label">Streak</span>
+                    <span class="stat-value ${streakType === 'W' ? 'win-streak' : 'lose-streak'}">
+                        ${streak}${streakType}
+                    </span>
+                </div>
+            ` : ''}
+            <div class="card-stat">
+                <span class="stat-label">Kachi-koshi</span>
+                <span class="stat-value ${onTrack ? 'on-track' : 'off-track'}">
+                    ${point.wins >= 8 ? '✓ Secured' : (onTrack ? `Need ${winsNeeded}/${boutsRemaining}` : 'Unlikely')}
+                </span>
+            </div>
+            ${series.rikishi.heya ? `
+                <div class="card-stat">
+                    <span class="stat-label">Heya</span>
+                    <span class="stat-value">${series.rikishi.heya}</span>
+                </div>
+            ` : ''}
+        </div>
+    `;
+    
+    // Position the card near the avatar but within viewport
+    const rect = element.getBoundingClientRect();
+    const chartRect = document.getElementById('chart-container').getBoundingClientRect();
+    
+    let left = rect.right - chartRect.left + 10;
+    let top = rect.top - chartRect.top;
+    
+    // Keep card within chart container
+    const cardWidth = 250;
+    const cardHeight = 300;
+    
+    if (left + cardWidth > chartRect.width - 20) {
+        left = rect.left - chartRect.left - cardWidth - 10;
+    }
+    if (top + cardHeight > chartRect.height - 20) {
+        top = chartRect.height - cardHeight - 20;
+    }
+    if (top < 20) top = 20;
+    
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
+    card.classList.add('visible');
+    
+    // Add hover listeners to the card itself so it stays visible
+    card.onmouseenter = () => {
+        if (state.cardHideTimeout) {
+            clearTimeout(state.cardHideTimeout);
+            state.cardHideTimeout = null;
+        }
+    };
+    card.onmouseleave = scheduleCardHide;
+    
+    // Highlight the line in progress view
     d3.selectAll('.rikishi-line').classed('highlighted', false);
     d3.select(`.rikishi-line[data-rikishi-id="${rikishiId}"]`).classed('highlighted', true);
 }
 
+function scheduleCardHide() {
+    // Use a short delay so user can move mouse to the card
+    state.cardHideTimeout = setTimeout(() => {
+        hideRikishiCard();
+    }, 200);
+}
+
+function hideRikishiCard() {
+    const card = document.getElementById('rikishi-card');
+    card.classList.remove('visible');
+    d3.selectAll('.rikishi-line').classed('highlighted', false);
+}
+
+// =============================================================================
+// POSITION FAN - Shows all wrestlers at same standings position
+// =============================================================================
+
+function showPositionFan(positionKey, group, element) {
+    // Cancel any pending hide timeout
+    if (state.positionHideTimeout) {
+        clearTimeout(state.positionHideTimeout);
+        state.positionHideTimeout = null;
+    }
+    
+    const fan = document.getElementById('position-fan');
+    const effectiveDay = getEffectiveDay();
+    
+    // Parse position from key
+    const [first, second] = positionKey.split('-').map(Number);
+    let positionLabel;
+    if (state.currentView === 'progress') {
+        const net = second >= 0 ? `+${second}` : second;
+        positionLabel = `Day ${first}: ${net}`;
+    } else {
+        positionLabel = `${first}-${second}`;
+    }
+    
+    // Build the fan content
+    let html = `
+        <div class="fan-header">
+            <span class="fan-label">Position: ${positionLabel}</span>
+            <span class="fan-count">${group.wrestlers.length} wrestlers</span>
+        </div>
+        <div class="fan-wrestlers">
+    `;
+    
+    // Sort wrestlers by rank importance
+    const sorted = [...group.wrestlers].sort((a, b) => {
+        const rankOrder = { yokozuna: 0, ozeki: 1, sekiwake: 2, komusubi: 3, maegashira: 4 };
+        const aRank = rankOrder[getRankCategory(a.rikishi.rank)] ?? 5;
+        const bRank = rankOrder[getRankCategory(b.rikishi.rank)] ?? 5;
+        return aRank - bRank;
+    });
+    
+    sorted.forEach(series => {
+        const point = series.points[effectiveDay - 1];
+        html += `
+            <div class="fan-wrestler" data-rikishi-id="${series.rikishi.id}">
+                <div class="fan-avatar">
+                    ${series.rikishi.imageUrl 
+                        ? `<img src="${series.rikishi.imageUrl}" alt="${series.rikishi.shikona}" />`
+                        : `<span>${series.rikishi.shikona.substring(0, 2).toUpperCase()}</span>`
+                    }
+                </div>
+                <div class="fan-info">
+                    <span class="fan-name">${series.rikishi.shikona}</span>
+                    <span class="fan-rank">${series.rikishi.rank}</span>
+                </div>
+                <span class="fan-record">${point.wins}-${point.losses}</span>
+            </div>
+        `;
+    });
+    
+    html += '</div>';
+    fan.innerHTML = html;
+    
+    // Position the fan
+    const chartRect = document.getElementById('chart-container').getBoundingClientRect();
+    let left = group.x + 30;
+    let top = group.y - 20;
+    
+    // Keep fan within chart container
+    const fanWidth = 280;
+    const fanHeight = Math.min(60 + group.wrestlers.length * 50, 400);
+    
+    if (left + fanWidth > chartRect.width - 20) {
+        left = group.x - fanWidth - 30;
+    }
+    if (top + fanHeight > chartRect.height - 20) {
+        top = chartRect.height - fanHeight - 20;
+    }
+    if (top < 20) top = 20;
+    
+    fan.style.left = `${left}px`;
+    fan.style.top = `${top}px`;
+    fan.classList.add('visible');
+    
+    // Add click handlers to fan wrestlers
+    fan.querySelectorAll('.fan-wrestler').forEach(el => {
+        el.addEventListener('click', () => {
+            const id = parseInt(el.dataset.rikishiId);
+            handleAvatarClick(id);
+            hidePositionFan();
+        });
+    });
+    
+    // Add hover listeners to keep fan visible
+    fan.onmouseenter = () => {
+        if (state.positionHideTimeout) {
+            clearTimeout(state.positionHideTimeout);
+            state.positionHideTimeout = null;
+        }
+    };
+    fan.onmouseleave = schedulePositionFanHide;
+}
+
+function schedulePositionFanHide() {
+    state.positionHideTimeout = setTimeout(() => {
+        hidePositionFan();
+    }, 300);
+}
+
+function hidePositionFan() {
+    const fan = document.getElementById('position-fan');
+    fan.classList.remove('visible');
+}
+
+// Handle avatar hover (simplified - now uses the card)
+function handleAvatarHover(rikishiId, element) {
+    showRikishiCard(rikishiId, element);
+}
+
 // Handle avatar leave
 function handleAvatarLeave() {
-    hideTooltip();
-    d3.selectAll('.rikishi-line').classed('highlighted', false);
+    scheduleCardHide();
 }
 
 // Handle avatar click

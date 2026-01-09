@@ -13,7 +13,19 @@ A single-page static web application that visualizes how each rikishi's (sumo wr
   - Clickable wrestler avatars showing bout details
   - Play/pause animation to watch tournament progression
   - Filter wrestlers by rank (All, Yokozuna, Ozeki+, Sanyaku+)
-  - Hover tooltips with wrestler information
+  - **Hover cards**: Hover over any wrestler portrait to see detailed stats including:
+    - Current record and win percentage
+    - Games above/below .500
+    - Current streak (win/loss)
+    - Kachi-koshi (winning record) status
+    - Heya (stable) affiliation
+  - **Position fan display**: Hover over standings positions with multiple wrestlers to see all wrestlers at that record fanned out vertically
+  - **YouTube Mode toggle**: Shifts standings by 1 day for viewers watching YouTube broadcasts (posted the next day American time during the work week)
+
+- **Wrestler Portraits:**
+  - Official portraits fetched from the NSK (Nihon Sumo Kyokai) website
+  - Stored locally for fast loading and offline use
+  - Run `python fetch_images.py` to download current portraits
 
 - **Responsive Design:**
   - Mobile-friendly layout
@@ -36,7 +48,27 @@ This application uses the [Sumo API](https://sumo-api.com) to fetch real-time to
 
 1. **Clone or download this repository**
 
-2. **Update tournament configuration** (optional)
+2. **Set up Python environment and fetch wrestler images**
+   ```bash
+   # Create virtual environment (if not already created)
+   python -m venv .venv
+   
+   # Activate the virtual environment
+   # Windows:
+   .venv\Scripts\activate
+   # Mac/Linux:
+   source .venv/bin/activate
+   
+   # Install dependencies
+   pip install httpx
+   
+   # Fetch wrestler portraits from the official NSK website
+   python fetch_images.py
+   ```
+   
+   This downloads official portraits from the Nihon Sumo Kyokai website and saves them locally in `img/rikishi/`. The script also creates a mapping file (`data/rikishiImages.json`) that links wrestler IDs to their local image paths.
+
+3. **Update tournament configuration** (optional)
    - Edit `config.json` to change the tournament:
    ```json
    {
@@ -54,7 +86,7 @@ This application uses the [Sumo API](https://sumo-api.com) to fetch real-time to
    - 09 = Aki Basho (September, Tokyo)
    - 11 = Kyushu Basho (November, Fukuoka)
 
-3. **Serve the files using a local web server**
+4. **Serve the files using a local web server**
 
    Choose one of these options:
 
@@ -83,7 +115,7 @@ This application uses the [Sumo API](https://sumo-api.com) to fetch real-time to
    python -m http.server 8000
    ```
 
-4. **Open in browser**
+5. **Open in browser**
    - Navigate to `http://localhost:8000` (or the port your server uses)
 
 ## Adding Wrestler Photos
